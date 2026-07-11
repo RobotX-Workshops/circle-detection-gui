@@ -1,6 +1,6 @@
 import io
 import json
-from typing import Any, List, Literal, Optional, Union, cast
+from typing import Any, List, Literal, Optional, cast
 
 import cv2
 import numpy as np
@@ -8,6 +8,7 @@ import numpy.typing as npt
 import streamlit as st
 from PIL import Image
 from utils import (
+    capture_frame,
     detect_circles,
     draw_circles,
     get_edges,
@@ -157,7 +158,10 @@ def load_image() -> Optional[npt.NDArray[np.uint8]]:
             )
 
         file = uploaded_files[current_image_index]
-        pil_image = Image.open(io.BytesIO(file.read()))
+        # Use getvalue() rather than read(): Streamlit hands back the same
+        # UploadedFile on every rerun, so read() would consume the buffer once
+        # and return empty bytes on the next slider change.
+        pil_image = Image.open(io.BytesIO(file.getvalue()))
         rgb = np.array(pil_image.convert("RGB"), dtype=np.uint8)
         return cast(npt.NDArray[np.uint8], cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
 
@@ -174,32 +178,39 @@ def load_image() -> Optional[npt.NDArray[np.uint8]]:
         format_func=lambda camera: camera[1],
     )
     camera_index: int = selected_camera[0]
-    cap: Union[cv2.VideoCapture, None] = cv2.VideoCapture(camera_index)
-    try:
-        if not cap.isOpened():
-            st.error(
-                f"Error: Unable to access '{selected_camera[1]}'. "
-                "Try 'Refresh camera list' if you plugged/unplugged a device."
+
+    # macOS sometimes maps a camera name to the wrong device index, so the
+    # built-in camera's light flicks on and an iPhone Continuity Camera opens
+    # instead. This escape hatch lets you try indices until the right one opens.
+    if st.checkbox("Wrong camera opens? Set the index manually"):
+        camera_index = int(
+            st.number_input(
+                "Camera index",
+                min_value=0,
+                max_value=10,
+                value=int(camera_index),
+                step=1,
+                key="camera_index_override",
+                help="Try 0, 1, 2… until the built-in camera's light stays on "
+                "and you get a live image.",
             )
-            return None
-        # Cameras often return black frames right after opening while the
-        # sensor warms up, so read a few frames and keep the last valid one.
-        ret: bool = False
-        frame: cv2.typing.MatLike = None
-        for _ in range(10):
-            ret, frame = cap.read()
-            if (
-                ret
-                and frame is not None
-                and cv2.countNonZero(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
-            ):
-                break
-        if not ret or frame is None:
-            st.error("Error: Unable to capture frame from camera.")
-            return None
-        return cast(npt.NDArray[np.uint8], frame)
-    finally:
-        cap.release()
+        )
+
+    frame, error = capture_frame(camera_index)
+    if error == "unopened":
+        st.error(
+            f"Unable to access camera index {camera_index}. "
+            "Try a different index, or 'Refresh camera list' if you "
+            "plugged/unplugged a device."
+        )
+        return None
+    if error == "black":
+        st.error(
+            "The camera opened but only returned black frames — it may still be "
+            "waking up. Try again, or pick a different camera index above."
+        )
+        return None
+    return cast(npt.NDArray[np.uint8], frame)
 
 
 def main() -> None:
@@ -231,6 +242,13 @@ def main() -> None:
 
     count = 0 if circles is None else len(circles)
     st.metric("Circles detected", count)
+    if count == 0:
+        st.warning(
+            "No circles detected with the current settings. Try lowering "
+            "**param2** (accumulator threshold), widening the **radius** range, "
+            "or reducing **minDist**. Use the *Edges* panel below to check that "
+            "the circle outlines you want are actually showing up."
+        )
 
     # Pipeline view: original → blurred → edges → detected.
     top_left, top_right = st.columns(2)

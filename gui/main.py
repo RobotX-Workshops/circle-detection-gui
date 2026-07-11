@@ -196,18 +196,36 @@ def load_image() -> Optional[npt.NDArray[np.uint8]]:
             )
         )
 
-    frame, error = capture_frame(camera_index)
-    if error == "unopened":
-        st.error(
-            f"Unable to access camera index {camera_index}. "
-            "Try a different index, or 'Refresh camera list' if you "
-            "plugged/unplugged a device."
-        )
-        return None
-    if error == "black":
-        st.error(
-            "The camera opened but only returned black frames — it may still be "
-            "waking up. Try again, or pick a different camera index above."
+    # Capture into session state so the camera is only opened when you ask for
+    # it. Otherwise every slider change would re-open the device and grab a new
+    # frame (a ~2s freeze and a flickering camera light on each rerun), which
+    # makes tuning impossible.
+    if st.button("📸 Capture frame from camera"):
+        with st.spinner("Waking up the camera…"):
+            frame, error = capture_frame(camera_index)
+        if error == "unopened":
+            st.session_state.pop("camera_frame", None)
+            st.error(
+                f"Unable to access camera index {camera_index}. "
+                "Try a different index, or 'Refresh camera list' if you "
+                "plugged/unplugged a device."
+            )
+        elif error == "black":
+            st.session_state.pop("camera_frame", None)
+            st.error(
+                "The camera opened but only returned black frames — it may "
+                "still be waking up, or it's an iPhone Continuity Camera. Try "
+                "again, or pick a different camera index above."
+            )
+        else:
+            st.session_state["camera_frame"] = frame
+
+    frame = st.session_state.get("camera_frame")
+    if frame is None:
+        st.info(
+            "📸 Click **Capture frame from camera** to grab an image to analyse. "
+            "The frame stays fixed while you tune the sliders; capture again to "
+            "refresh it."
         )
         return None
     return cast(npt.NDArray[np.uint8], frame)

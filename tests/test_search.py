@@ -16,6 +16,7 @@ from tuning.search import (
     Config,
     Match,
     SearchOptions,
+    count_for_config,
     downscale,
     find_runs,
     search_image,
@@ -185,12 +186,23 @@ def test_search_finds_a_config_reproducing_the_labelled_count(synthetic_image):
 
 
 def test_the_winning_config_actually_finds_the_labelled_circles(synthetic_image):
-    from tuning.search import count_for_config
-
     result = search_image(synthetic_image, SearchOptions(space=TINY_SPACE, jobs=1))
 
+    assert result.best is not None
     count = count_for_config(synthetic_image.path, result.best.config)
     assert count == synthetic_image.target_count
+
+
+def test_parallel_and_serial_searches_agree(synthetic_image):
+    # The worker-process path builds its own evaluators and accumulates their
+    # counts separately, so it is worth checking it lands in the same place.
+    serial = search_image(synthetic_image, SearchOptions(space=TINY_SPACE, jobs=1))
+    parallel = search_image(synthetic_image, SearchOptions(space=TINY_SPACE, jobs=2))
+
+    assert parallel.matched == serial.matched
+    assert parallel.best is not None and serial.best is not None
+    assert parallel.best.config == serial.best.config
+    assert parallel.evaluations == serial.evaluations
 
 
 def test_an_impossible_target_reports_no_match(tmp_path):

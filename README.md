@@ -99,8 +99,9 @@ python -m tuning search --force               # re-search images already recorde
 python -m tuning search --grid my_grid.json   # custom search space
 ```
 
-Images already in `results/best_params.json` are skipped, so adding a new batch
-later only searches the new files.
+Images already *matched* in `results/best_params.json` are skipped, so adding a
+new batch later only searches the new files. A recorded miss is tried again —
+the grid may have changed since.
 
 ### 3. Read the results
 
@@ -109,7 +110,7 @@ later only searches the new files.
 | `results/best_params.json` | The winning config per image, in both pixel and fractional form |
 | `results/global_params.json` | The single config that fits the most images, with a per-image hit/miss list |
 | `results/search_log.csv` | Every parameter set that produced the right count, ranked |
-| `results/overlays/*.png` | The winning detections drawn on each image |
+| `results/overlays/*.png` | The winning detections drawn on each image, named `<image filename>.png` |
 
 **Look at the overlays.** Finding the right *number* of circles is not the same
 as finding the right circles, and the overlay is what tells the two apart.

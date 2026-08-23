@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from tools.make_synthetic import Spec, render
+from tuning.cli import tuned_image_names
 from tuning.labels import LabeledImage, discover
 from tuning.report import (
     BEST_PARAMS_FILENAME,
@@ -67,9 +68,15 @@ def gui_default_param_keys() -> set[str]:
     source = Path(__file__).resolve().parents[1] / "gui" / "main.py"
     tree = ast.parse(source.read_text())
     for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == (
-            "DEFAULT_PARAMS"
-        ):
+        if isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        elif isinstance(node, ast.Assign):
+            targets = node.targets
+        else:
+            continue
+        # Annotated or not: this test is about the name going missing, not
+        # about whether someone kept the type hint.
+        if any(getattr(target, "id", None) == "DEFAULT_PARAMS" for target in targets):
             assert isinstance(node.value, ast.Dict)
             return {ast.literal_eval(key) for key in node.value.keys}
     raise AssertionError("DEFAULT_PARAMS not found in gui/main.py")
@@ -164,3 +171,57 @@ def test_overlay_is_written_for_a_match(tmp_path):
 
 def test_no_overlay_without_a_match(tmp_path):
     assert write_overlay(tmp_path, make_result("x_n5.png", matched=False), None) is None
+
+
+def test_overlays_for_the_same_stem_do_not_collide(tmp_path):
+    # coins_n3.png and coins_n3.jpg are different images with the same stem.
+    image, _ = render(Spec(label="c", count=3, seed=31))
+    for suffix in (".png", ".jpg"):
+        path = tmp_path / f"synth_c_n3{suffix}"
+        _, encoded = cv2.imencode(suffix, image)
+        path.write_bytes(encoded.tobytes())
+    labeled, _ = discover(tmp_path)
+    assert len(labeled) == 2
+
+    written = []
+    for image_label in labeled:
+        result = ImageResult(image=image_label, search_min_dimension=480, scale=1.0)
+        result.matches = [
+            Match(Config(Structural(5, 1.2, 0.05, 100, 0.0, 0.0), 40), 35, 45, 0.5)
+        ]
+        written.append(write_overlay(tmp_path, result, max_dim=None))
+
+    assert len(set(written)) == 2
+    assert all(path is not None and path.exists() for path in written)
+
+
+def test_a_re_search_without_a_match_clears_the_old_overlay(tmp_path):
+    image, _ = render(Spec(label="s", count=3, seed=41))
+    path = tmp_path / "synth_s_n3.png"
+    _, encoded = cv2.imencode(".png", image)
+    path.write_bytes(encoded.tobytes())
+    labeled, _ = discover(tmp_path)
+
+    matched = ImageResult(image=labeled[0], search_min_dimension=480, scale=1.0)
+    matched.matches = [
+        Match(Config(Structural(5, 1.2, 0.05, 100, 0.0, 0.0), 40), 35, 45, 0.5)
+    ]
+    overlay = write_overlay(tmp_path, matched, max_dim=None)
+    assert overlay is not None and overlay.exists()
+
+    missed = ImageResult(image=labeled[0], search_min_dimension=480, scale=1.0)
+
+    assert write_overlay(tmp_path, missed, max_dim=None) is None
+    # A stale picture next to a "matched: false" record is worse than none.
+    assert not overlay.exists()
+
+
+def test_only_matched_images_count_as_already_tuned(tmp_path):
+    write_best_params(
+        tmp_path,
+        [make_result("hit_n5.png"), make_result("miss_n5.png", matched=False)],
+        make_meta(tmp_path),
+    )
+
+    # A miss is retried on the next run; the grid may have changed since.
+    assert tuned_image_names(tmp_path) == {"hit_n5.png"}

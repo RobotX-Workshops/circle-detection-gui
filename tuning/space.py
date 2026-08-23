@@ -12,9 +12,11 @@ Two ideas shape this module:
 """
 
 import json
+import math
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 # cv2 rejects param2 <= 0. The upper bound is the GUI slider's maximum; beyond
 # it the accumulator threshold is high enough that nothing is ever detected.
@@ -56,6 +58,19 @@ class Structural:
     def is_valid(self) -> bool:
         """Reject combinations OpenCV would raise on, or that can never match."""
         if self.blur_kernel_size < 1 or self.blur_kernel_size % 2 == 0:
+            return False
+        # A hand-written --grid can carry NaN or inf through JSON, and every
+        # comparison below would silently pass them straight to OpenCV.
+        if not all(
+            math.isfinite(value)
+            for value in (
+                self.dp,
+                self.param1,
+                self.min_dist_frac,
+                self.min_radius_frac,
+                self.max_radius_frac,
+            )
+        ):
             return False
         if self.dp < 1.0 or self.param1 < 1:
             return False

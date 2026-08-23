@@ -19,8 +19,9 @@ import numpy.typing as npt
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"})
 
 # The count is an "n<digits>" token preceded by a separator or the start of the
-# stem. Requiring the separator stops it matching the "n7" inside "carbon7".
-_COUNT_PATTERN = re.compile(r"(?:^|[_-])n(\d+)", re.IGNORECASE)
+# stem, and followed by a separator or the end of it. The leading boundary stops
+# it matching the "n7" inside "carbon7"; the trailing one stops "n7draft".
+_COUNT_PATTERN = re.compile(r"(?:^|[_-])n(\d+)(?![0-9A-Za-z])", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

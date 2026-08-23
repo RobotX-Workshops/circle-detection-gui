@@ -66,6 +66,17 @@ def _place_circles(
     )
 
     for radius in radii:
+        # rng.integers raises an opaque "low >= high" if a circle cannot fit at
+        # all, which is the same problem as failing to place it 4000 times.
+        if (
+            radius + margin >= spec.width - radius - margin
+            or radius + margin >= spec.height - radius - margin
+        ):
+            raise RuntimeError(
+                f"A radius of {radius} does not fit in the "
+                f"{spec.width}x{spec.height} canvas for '{spec.label}' — "
+                "reduce the radii or enlarge the image."
+            )
         for _ in range(4000):
             x = int(rng.integers(radius + margin, spec.width - radius - margin))
             y = int(rng.integers(radius + margin, spec.height - radius - margin))
@@ -108,14 +119,17 @@ def render(spec: Spec) -> tuple[npt.NDArray[np.uint8], list[tuple[int, int, int]
     return cv2.GaussianBlur(image, (3, 3), 0), circles
 
 
-def write(output_dir: Path, spec: Spec) -> Path:
-    image, _ = render(spec)
-    path = output_dir / f"synth_{spec.label}_n{spec.count}.png"
+def save(path: Path, image: npt.NDArray[np.uint8]) -> Path:
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
         raise RuntimeError(f"Failed to encode {path}")
     path.write_bytes(encoded.tobytes())
     return path
+
+
+def write(output_dir: Path, spec: Spec) -> Path:
+    image, _ = render(spec)
+    return save(output_dir / f"synth_{spec.label}_n{spec.count}.png", image)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,9 +154,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.with_unlabeled:
         image, _ = render(Spec(label="x", count=5, seed=99))
-        path = output_dir / "synth_no_count.png"
-        _, encoded = cv2.imencode(".png", image)
-        path.write_bytes(encoded.tobytes())
+        # Deliberately not write(): the whole point is a name with no count.
+        path = save(output_dir / "synth_no_count.png", image)
         print(f"{path}  (deliberately unlabelled)")
 
     return 0

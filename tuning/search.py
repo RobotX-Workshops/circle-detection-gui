@@ -18,10 +18,11 @@ usually a coincidence — so a run, not an individual value, is what gets record
 """
 
 import math
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import cv2
 import numpy as np
@@ -360,6 +361,10 @@ def search_image(labeled: LabeledImage, options: SearchOptions) -> ImageResult:
         image=labeled, search_min_dimension=min_dimension, scale=scale
     )
 
+    # Kept outside the branch so the stability pass below can reuse it: its
+    # blur cache is already warm for the kernels the candidates use.
+    evaluator = Evaluator(image, min_dimension)
+
     if options.jobs > 1 and len(combos) > 1:
         chunks = _chunked(combos, options.jobs * 4)
         with ProcessPoolExecutor(
@@ -371,7 +376,6 @@ def search_image(labeled: LabeledImage, options: SearchOptions) -> ImageResult:
                 result.matches.extend(matches)
                 result.evaluations += evaluations
     else:
-        evaluator = Evaluator(image, min_dimension)
         for structural in combos:
             result.matches.extend(
                 search_structural(
@@ -389,7 +393,7 @@ def search_image(labeled: LabeledImage, options: SearchOptions) -> ImageResult:
     # call per neighbour, and anything far down the run-width ranking is not
     # going to win regardless of how stable it turns out to be.
     if result.matches:
-        evaluator = Evaluator(image, min_dimension)
+        counted = evaluator.evaluations
         head = result.matches[:STABILITY_CANDIDATES]
         scored = [
             Match(
@@ -404,7 +408,7 @@ def search_image(labeled: LabeledImage, options: SearchOptions) -> ImageResult:
         ]
         result.matches = scored + result.matches[STABILITY_CANDIDATES:]
         result.matches.sort(key=Match.sort_key)
-        result.evaluations += evaluator.evaluations
+        result.evaluations += evaluator.evaluations - counted
 
     if len(result.matches) > options.max_matches:
         result.truncated_matches = len(result.matches) - options.max_matches

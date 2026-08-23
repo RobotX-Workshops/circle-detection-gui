@@ -13,9 +13,10 @@ circles were found — that needs an eyeball.
 
 import csv
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import cv2
 
@@ -50,6 +51,14 @@ LOG_COLUMNS = [
     "stability",
     "score",
 ]
+
+
+@dataclass(frozen=True)
+class Written:
+    """What a call to :func:`write_all` put on disk."""
+
+    paths: dict[str, Path]
+    overlays: list[Path]
 
 
 @dataclass(frozen=True)
@@ -231,6 +240,15 @@ def write_search_log(
     return path
 
 
+def _overlay_path(results_dir: Path, image_name: str) -> Path:
+    """Where the overlay for ``image_name`` lives.
+
+    The full filename is kept, extension and all, so ``coins_n7.png`` and
+    ``coins_n7.jpg`` in the same folder do not overwrite each other's overlay.
+    """
+    return results_dir / OVERLAY_DIRNAME / f"{image_name}.png"
+
+
 def write_overlay(
     results_dir: Path, result: ImageResult, max_dim: int | None
 ) -> Path | None:
@@ -239,12 +257,14 @@ def write_overlay(
     Drawn on the same (possibly downscaled) image the search ran against, so the
     picture shows exactly what the recorded numbers produced.
     """
-    best = result.best
-    if best is None:
-        return None
+    path = _overlay_path(results_dir, result.image.name)
 
-    image = read_image(result.image.path)
-    if image is None:
+    best = result.best
+    image = None if best is None else read_image(result.image.path)
+    if best is None or image is None:
+        # A re-search that no longer matches must not leave the previous run's
+        # overlay sitting next to a ``matched: false`` record.
+        path.unlink(missing_ok=True)
         return None
     image, _ = downscale(image, max_dim)
     height, width = image.shape[:2]
@@ -253,9 +273,7 @@ def write_overlay(
     circles = evaluator.circles(best.config)
     overlay = draw_circles(image, circles)
 
-    overlay_dir = results_dir / OVERLAY_DIRNAME
-    overlay_dir.mkdir(parents=True, exist_ok=True)
-    path = overlay_dir / f"{result.image.path.stem}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
     ok, encoded = cv2.imencode(".png", overlay)
     if not ok:
         return None
@@ -268,8 +286,8 @@ def write_all(
     results: Sequence[ImageResult],
     global_result: GlobalResult | None,
     meta: RunMeta,
-) -> dict[str, Path]:
-    """Write every artefact for a completed run; returns the paths written."""
+) -> "Written":
+    """Write every artefact for a completed run; returns what was written."""
     written: dict[str, Path] = {
         "best_params": write_best_params(results_dir, results, meta),
         "search_log": write_search_log(results_dir, results),
@@ -278,6 +296,9 @@ def write_all(
         written["global_params"] = write_global_params(
             results_dir, global_result, meta
         )
-    for result in results:
-        write_overlay(results_dir, result, meta.max_dim)
-    return written
+    overlays = [
+        path
+        for result in results
+        if (path := write_overlay(results_dir, result, meta.max_dim)) is not None
+    ]
+    return Written(paths=written, overlays=overlays)

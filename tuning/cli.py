@@ -11,8 +11,8 @@ import argparse
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from tuning.global_search import GlobalResult, search_global
 from tuning.labels import LabeledImage, UnlabeledImage, discover
@@ -73,6 +73,19 @@ def run_labels(args: argparse.Namespace) -> int:
     return 0
 
 
+def tuned_image_names(results_dir: Path) -> set[str]:
+    """Names of images already searched *successfully*.
+
+    A recorded miss does not count: the grid may well have changed since, so
+    those are worth searching again rather than skipping forever.
+    """
+    return {
+        name
+        for name, entry in load_best_params(results_dir).items()
+        if isinstance(entry, dict) and entry.get("matched")
+    }
+
+
 def run_search(args: argparse.Namespace) -> int:
     image_dir = Path(args.dir)
     results_dir = Path(args.results)
@@ -109,7 +122,7 @@ def run_search(args: argparse.Namespace) -> int:
             return 1
 
     if not args.force:
-        already = set(load_best_params(results_dir))
+        already = tuned_image_names(results_dir)
         skipped = [image for image in targets if image.name in already]
         targets = [image for image in targets if image.name not in already]
         if skipped:
@@ -210,10 +223,12 @@ def run_search(args: argparse.Namespace) -> int:
     written = write_all(results_dir, results, global_result, meta)
 
     print("\nWrote:")
-    for path in written.values():
+    for path in written.paths.values():
         print(f"  {path}")
+    if written.overlays:
+        count = len(written.overlays)
+        print(f"  {results_dir / 'overlays'}/ ({count} overlay(s))")
     if results:
-        print(f"  {results_dir / 'overlays'}/ ({len(results)} overlay(s))")
         matched = sum(1 for result in results if result.matched)
         print(f"\n{matched}/{len(results)} image(s) matched this run.")
     return 0

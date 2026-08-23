@@ -34,6 +34,7 @@ def test_parse_count_extracts_the_label(filename, expected):
         "carbon7.png",  # "n7" without a separator is part of a word
         "coins_n.png",  # no digits
         "coins_7.png",  # no "n" prefix
+        "coins_n7draft.png",  # the token runs into the rest of the word
     ],
 )
 def test_parse_count_rejects_unlabelled_names(filename):

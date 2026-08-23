@@ -68,6 +68,14 @@ def test_min_dist_never_resolves_to_zero():
         {"min_dist_frac": 0.0},
         {"min_radius_frac": 0.3, "max_radius_frac": 0.2},  # inverted band
         {"min_radius_frac": 0.2, "max_radius_frac": 0.2},  # empty band
+        # A hand-written --grid can smuggle these in through JSON, and every
+        # ordinary comparison lets NaN through.
+        {"dp": float("nan")},
+        {"dp": float("inf")},
+        {"param1": float("nan")},
+        {"min_dist_frac": float("nan")},
+        {"min_radius_frac": float("nan")},
+        {"max_radius_frac": float("nan")},
     ],
 )
 def test_invalid_combinations_are_rejected(overrides):
